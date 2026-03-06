@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8">
+  <title>Biliárd pontszámoló</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <style>
+    body { font-family: Arial, sans-serif; margin: 16px; background:#f5f5f5; font-size: 22px; }
+    h1 { text-align: center; font-size: 30px; }
+    #roundDisplay { text-align:center; margin-top:-10px; font-size:24px; }
+
+    .top-layout {
+      display: grid;
+      grid-template-columns: 1fr 90px;
+      gap: 16px;
+      align-items: flex-start;
+      margin-bottom: 20px;
+    }
+
+    .teams-column {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .buttons-column {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .team {
+      background: #fff;
+      padding: 16px;
+      border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+      opacity: 1;
+      min-height: 120px;
+    }
+
+    .fade-out { opacity: 0; transition: opacity 0.4s ease; }
+    .fade-in { opacity: 1; transition: opacity 0.4s ease; }
+
+    .team h2 { margin-top: 0; font-size: 24px; }
+    .player-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .player-row input { flex: 1; padding: 6px 8px; font-size: 26px; max-width: 120px; }
+    .player-row span { white-space: nowrap; font-size: 26px; }
+
+    .square-btn {
+      width: 90px;
+      height: 90px;
+      border: none;
+      border-radius: 10px;
+      font-size: 18px;
+      color: #fff;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 4px;
+      line-height: 1.1;
+    }
+
+    .winA { background: #2e7d32; }
+    .winB { background: #1565c0; }
+    .export { background: #6a1b9a; }
+    .reset { background: #c62828; }
+
+    h2 { margin-top: 24px; font-size: 26px; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 8px; font-size: 20px; }
+    .round-end { background:#ede7f6; padding:6px 10px; border-radius:6px; }
+
+    .scoreboard {
+      background:#fff;
+      padding:14px;
+      border-radius:8px;
+      box-shadow:0 1px 3px rgba(0,0,0,0.1);
+      margin-top:14px;
+      opacity:0;
+      animation: fadeIn 0.6s forwards;
+    }
+    .score-row { display:flex; justify-content:space-between; margin-bottom:6px; font-size:30px; }
+
+    @keyframes fadeIn { from { opacity:0; } to { opacity:1; } }
+
+    .next-round-btn {
+      width: 100%;
+      padding: 14px;
+      font-size: 20px;
+      background: #ff9800;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      margin-bottom: 12px;
+    }
+
+    /* ANIMÁLT TOAST */
+    .toast {
+      position: fixed;
+      bottom: -80px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #333;
+      color: #fff;
+      padding: 16px 24px;
+      border-radius: 8px;
+      font-size: 22px;
+      opacity: 0;
+      transition: all 0.6s ease;
+      z-index: 9999;
+    }
+    .toast.show {
+      bottom: 20px;
+      opacity: 1;
+    }
+  </style>
+</head>
+
+<body>
+
+<h1>Biliárd pontszámoló</h1>
+<h2 id="roundDisplay">Kör: 1</h2>
+
+<div class="top-layout">
+  <div class="teams-column">
+    <div class="team" id="team1"><h2>-A- csapat</h2></div>
+    <div class="team" id="team2"><h2>-B- csapat</h2></div>
+  </div>
+
+  <div class="buttons-column">
+    <button class="square-btn winA" onclick="registerWin(1)">-A- nyert</button>
+    <button class="square-btn winB" onclick="registerWin(2)">-B- nyert</button>
+    <button class="square-btn export" onclick="exportHistory()">Export</button>
+    <button class="square-btn reset" onclick="resetAll()">Nullázás</button>
+  </div>
+</div>
+
+<div id="nextRoundContainer"></div>
+
+<div class="scoreboard" id="scoreboard">
+  <h2>Ponttáblázat</h2>
+</div>
+
+<h2>Meccstörténet</h2>
+<ul id="historyList"></ul>
+
+<div id="toast" class="toast"></div>
+
+<script>
+let state = {
+  players: [
+    { name: "Attis", points: 0 },
+    { name: "Erzsi", points: 0 },
+    { name: "Lajos", points: 0 },
+    { name: "Zoli",  points: 0 }
+  ],
+  history: [],
+  round: 1,
+  roundPoints: {},
+  matchIndex: 0
+};
+
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 4000);
+}
+
+function saveState() {
+  localStorage.setItem("billiard_final", JSON.stringify(state));
+}
+
+function loadState() {
+  const saved = localStorage.getItem("billiard_final");
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed.players)) state = parsed;
+    } catch(e){}
+  }
+  ensureRoundPoints();
+  render();
+}
+
+function ensureRoundPoints() {
+  state.roundPoints = {};
+  state.players.forEach(p => state.roundPoints[p.name] = 0);
+}
+
+function currentPairing() {
+  const p = state.players;
+  const n = p.length;
+
+  if (n === 4) {
+    const A = p[0], E = p[1], L = p[2], Z = p[3];
+    const patterns = [
+      { left: [A,E], right: [L,Z] },
+      { left: [A,L], right: [E,Z] },
+      { left: [A,Z], right: [E,L] }
+    ];
+    return patterns[state.matchIndex % 3];
+  }
+
+  if (n === 3) {
+    const A = p[0], B = p[1], C = p[2];
+    const patterns = [
+      { left: [A,B], right: [C] },
+      { left: [A,C], right: [B] },
+      { left: [B,C], right: [A] }
+    ];
+    return patterns[state.matchIndex % 3];
+  }
+
+  if (n === 2) {
+    return { left: [p[0]], right: [p[1]] };
+  }
+
+  return { left: [], right: [] };
+}
+
+function render() {
+  document.getElementById("roundDisplay").textContent = "Kör: " + state.round;
+  renderTeams();
+  renderScoreboard();
+  renderHistory();
+}
+
+function renderTeams() {
+  const t1 = document.getElementById("team1");
+  const t2 = document.getElementById("team2");
+
+  t1.innerHTML = "<h2>-A- csapat</h2>";
+  t2.innerHTML = "<h2>-B- csapat</h2>";
+
+  const pairing = currentPairing();
+
+  pairing.left.forEach(p => t1.appendChild(playerRow(p)));
+  pairing.right.forEach(p => t2.appendChild(playerRow(p)));
+}
+
+function playerRow(player) {
+  const div = document.createElement("div");
+  div.className = "player-row";
+
+  const input = document.createElement("input");
+  input.value = player.name;
+  input.onchange = () => renamePlayer(player, input.value);
+
+  const span = document.createElement("span");
+  span.textContent = state.roundPoints[player.name] + " pont";
+
+  div.appendChild(input);
+  div.appendChild(span);
+  return div;
+}
+
+function renamePlayer(player, newName) {
+  const name = newName.trim();
+  if (!name) {
+    state.players = state.players.filter(p => p !== player);
+    state.matchIndex = 0;
+    ensureRoundPoints();
+  } else {
+    const oldName = player.name;
+    player.name = name;
+    state.roundPoints[name] = state.roundPoints[oldName];
+    delete state.roundPoints[oldName];
+  }
+  saveState();
+  render();
+}
+
+function renderScoreboard() {
+  const sb = document.getElementById("scoreboard");
+  sb.innerHTML = "<h2>Ponttáblázat</h2>";
+
+  state.players
+    .slice()
+    .sort((a, b) => b.points - a.points)
+    .forEach(p => {
+      const row = document.createElement("div");
+      row.className = "score-row";
+      row.innerHTML = `<span>${p.name}</span><span>${p.points} pont</span>`;
+      sb.appendChild(row);
+    });
+}
+
+function renderHistory() {
+  const ul = document.getElementById("historyList");
+  ul.innerHTML = "";
+  state.history.slice().reverse().forEach(item => {
+    const li = document.createElement("li");
+    if (item.startsWith("Kör")) li.className = "round-end";
+    li.textContent = item;
+    ul.appendChild(li);
+  });
+}
+
+function registerWin(teamNumber) {
+  const pairing = currentPairing();
+  const winners = teamNumber === 1 ? pairing.left : pairing.right;
+
+  winners.forEach(p => {
+    p.points += 1;
+    state.roundPoints[p.name] = (state.roundPoints[p.name] || 0) + 1;
+  });
+
+  const names = winners.map(p => p.name).join(" + ");
+  state.history.push(`Meccs: ${names} nyert`);
+
+  renderScoreboard();
+  renderTeams();
+
+  const n = state.players.length;
+  const maxIndex = (n === 4 || n === 3) ? 2 : 0;
+
+  const isRoundEnd = (n >= 3 && state.matchIndex === maxIndex);
+
+  if (isRoundEnd) {
+    const summary = `Kör ${state.round}. vége – ` +
+      state.players.map(p => `${p.name}: ${state.roundPoints[p.name]}`).join(", ");
+
+    state.history.push(summary);
+    renderHistory();
+
+    document.getElementById("nextRoundContainer").innerHTML = `
+      <button class="next-round-btn" onclick="startNextRound()">
+        Következő kör kezdése
+      </button>
+    `;
+
+    return;
+  }
+
+  state.matchIndex = (state.matchIndex + 1) % (maxIndex + 1);
+  saveState();
+  renderTeams();
+  renderHistory();
+}
+
+function startNextRound() {
+  state.round++;
+  ensureRoundPoints();
+  state.matchIndex = 0;
+
+  document.getElementById("nextRoundContainer").innerHTML = "";
+
+  renderTeams();
+  saveState();
+  render();
+}
+
+function exportHistory() {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const dd = String(now.getDate()).padStart(2, "0");
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mi = String(now.getMinutes()).padStart(2, "0");
+  const ss = String(now.getSeconds()).padStart(2, "0");
+
+  const filename = `biliárd_${yyyy}.${mm}.${dd}_${hh}-${mi}-${ss}.txt`;
+
+  // Körök összegzése
+  const roundSummary = state.history
+    .filter(h => h.startsWith("Kör"))
+    .join("\n");
+
+  const content =
+    `Fájlnév: ${filename}\n` +
+    `--------------------------\n\n` +
+    state.history.join("\n") +
+    `\n\n--------------------------\nKörök összegzése:\n${roundSummary}\n`;
+
+  const blob = new Blob([content], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+
+  URL.revokeObjectURL(url);
+
+  showToast(`Exportálva: ${filename}`);
+}
+
+function resetAll() {
+  if (!confirm("Biztosan nullázod a pontokat és a történetet?")) return;
+  state = {
+    players: [
+      { name: "Attis", points: 0 },
+      { name: "Erzsi", points: 0 },
+      { name: "Lajos", points: 0 },
+      { name: "Zoli",  points: 0 }
+    ],
+    history: [],
+    round: 1,
+    roundPoints: {},
+    matchIndex: 0
+  };
+  ensureRoundPoints();
+  saveState();
+  render();
+}
+
+loadState();
+</script>
+
+</body>
+</html>
